@@ -48,9 +48,21 @@
         </TemplateColumn>
         @if(AuthState.User.IsInRole("IsAdmin"))
         {
-            <PropertyColumn Title="Vorausgewählte Helfer" Property="req => GetDisplayMemberNames(req.PreselectedMembers)" Sortable="false" />
-            <PropertyColumn Title="Verfügbare Helfer" Property="req => GetDisplayMemberNames(req.AvailableMembers)" Sortable="false" />
-            <PropertyColumn Title="Empfohlene Helfer" Property="req => GetDisplayMemberNames(req.FillMembers)" Sortable="false" />
+            <TemplateColumn Title="Vorausgewählte Helfer" Sortable="false">
+                <CellTemplate>
+                    @(GetDisplayMemberNames(context.Item.PreselectedMembers))
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Verfügbare Helfer" Sortable="false">
+                <CellTemplate>
+                    @(GetDisplayMemberNames(context.Item.AvailableMembers))
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Empfohlene Helfer" Sortable="false">
+                <CellTemplate>
+                    @(GetDisplayMemberNames(context.Item.FillMembers))
+                </CellTemplate>
+            </TemplateColumn>
         }
         <TemplateColumn Title="Zugelassene Gruppen">
             <CellTemplate>
