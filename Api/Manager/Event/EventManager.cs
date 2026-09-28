@@ -542,6 +542,7 @@ namespace Api.Manager
                         }
                     }
                 }
+                requirementNotificationDict = requirementNotificationDict.Where(memberIdDict => memberIdDict.Value.Any(changes => changes.Value.Any())).ToDictionary();
 
                 var relevantGroupIds = releventEvents
                     .Where(pair => !string.IsNullOrEmpty(pair.Value?.GroupId))
@@ -581,6 +582,9 @@ namespace Api.Manager
                     {
                         foreach (var (roleId, changes) in requirementNotificationDict[memberId])
                         {
+                            if (changes.Count == 0)
+                                continue;
+
                             var role = relevantRoles.First(pair => pair.Value.Id == roleId).Value;
                             text.Append($"{role.Name}:<br /><ul>");
                             var changesText = new SortedList<DateTime, string>(Comparer<DateTime>.Create((a,b) => a == b ? 1 : a.CompareTo(b)));
