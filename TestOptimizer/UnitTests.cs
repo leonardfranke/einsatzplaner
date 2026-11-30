@@ -808,5 +808,57 @@ namespace OptimizerTests
 
         //    CollectionAssert.AreEquivalent(new List<string> { "M1", "M2" }, result[firstRequirement].LockedMembers);
         //}
+
+        private static RequirementDTO CreateQualificationRequirement(int requiredAmount, List<string> lockedMembers, List<string> availableMembers)
+        {
+            return new RequirementDTO
+            {
+                EventId = "E1",
+                RoleId = "R1",
+                LockingTime = DateTime.UtcNow.AddDays(1),
+                RequiredAmount = requiredAmount,
+                LockedMembers = lockedMembers,
+                PreselectedMembers = new List<string>(),
+                AvailableMembers = availableMembers,
+                RequiredQualifications = new Dictionary<string, int> { { "Q1", 1 } }
+            };
+        }
+
+        private static Dictionary<RequirementDTO, Optimizer.Optimizer.OptimizedAssignments> OptimizeSingleRequirement(RequirementDTO requirement, List<string> qualifiedMembers)
+        {
+            var events = new List<Event> { new Event { Id = "E1", Date = DateTime.UtcNow.AddDays(2) } };
+            var qualifications = new List<QualificationDTO> { new QualificationDTO { Id = "Q1", RoleId = "R1", MemberIds = qualifiedMembers } };
+            return Optimizer.Optimizer.OptimizeAssignments(events, [requirement], new List<RoleDTO>(), new List<GroupDTO>(), qualifications);
+        }
+
+        [Test]
+        public void Test_Qualification_RequirementAlreadyFilledByLockedMembers_NoOverfill()
+        {
+            var requirement = CreateQualificationRequirement(2, ["M1", "M2"], ["M3"]);
+
+            var result = OptimizeSingleRequirement(requirement, ["M1", "M3"]);
+
+            Assert.That(result[requirement].PreselectedMembers, Is.Empty);
+        }
+
+        [Test]
+        public void Test_Qualification_LockedMemberWithoutQualificationFillsRequirement_NoOverfill()
+        {
+            var requirement = CreateQualificationRequirement(1, ["M1"], ["M2"]);
+
+            var result = OptimizeSingleRequirement(requirement, ["M2"]);
+
+            Assert.That(result[requirement].PreselectedMembers, Is.Empty);
+        }
+
+        [Test]
+        public void Test_Qualification_CoveredByLockedMember_FreeSlotStillFilled()
+        {
+            var requirement = CreateQualificationRequirement(2, ["M1"], ["M2"]);
+
+            var result = OptimizeSingleRequirement(requirement, ["M1"]);
+
+            CollectionAssert.AreEquivalent(new List<string> { "M2" }, result[requirement].PreselectedMembers);
+        }
     }
 }

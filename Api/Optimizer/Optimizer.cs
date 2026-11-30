@@ -29,17 +29,30 @@ namespace Optimizer
                 }
             }
 
+            var S_mrq_dict = GetQualificationAssignments(qualifications);
+
             var B_erq_dict = new Dictionary<(string, string, string), int>();
             foreach (var @event in eventsToOptimize)
             {
                 var requirementsOfEvent = allRequirements.Where(requirement => requirement.EventId == @event.Id);
                 foreach (var requirement in requirementsOfEvent)
                 {
-                    var openRequiredAmountForRole = requirement.RequiredAmount - requirement.LockedMembers.Count;
+                    var openRequiredAmountForRole = Math.Max(requirement.RequiredAmount - requirement.LockedMembers.Count, 0);
+                    // Locked members already cover qualification requirements. Each locked member covers at most one.
+                    var uncountedLockedMembers = new List<string>(requirement.LockedMembers);
                     foreach (var (qualificationId, requiredAmount) in requirement.RequiredQualifications)
                     {
-                        B_erq_dict[(@event.Id, requirement.RoleId, qualificationId)] = requiredAmount;
-                        openRequiredAmountForRole -= requiredAmount;
+                        var coveringLockedMembers = uncountedLockedMembers
+                            .Where(member => S_mrq_dict.GetValueOrDefault((member, requirement.RoleId, qualificationId), false))
+                            .Take(requiredAmount)
+                            .ToList();
+                        uncountedLockedMembers.RemoveAll(coveringLockedMembers.Contains);
+
+                        // Never plan more members than the requirement still has open slots.
+                        var openRequiredAmountForQualification = Math.Min(requiredAmount - coveringLockedMembers.Count, openRequiredAmountForRole);
+                        if (openRequiredAmountForQualification > 0)
+                            B_erq_dict[(@event.Id, requirement.RoleId, qualificationId)] = openRequiredAmountForQualification;
+                        openRequiredAmountForRole -= Math.Max(openRequiredAmountForQualification, 0);
                     }
                     if (openRequiredAmountForRole > 0)
                         B_erq_dict[(@event.Id, requirement.RoleId, string.Empty)] = openRequiredAmountForRole;
@@ -60,8 +73,6 @@ namespace Optimizer
                 }
             }
 
-            var S_mrq_dict = GetQualificationAssignments(qualifications);
-                       
             var X_mer_dict_available = new Dictionary<(string memberId, string eventId, string roleId), IntVar>();
             var X_merq_dict_available = new Dictionary<(string memberId, string eventId, string roleId, string qualificationId), IntVar>();
             var X_mer_dict_additional = new Dictionary<(string memberId, string eventId, string roleId), IntVar>();
