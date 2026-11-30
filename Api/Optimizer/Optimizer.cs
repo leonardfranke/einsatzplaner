@@ -29,17 +29,30 @@ namespace Optimizer
                 }
             }
 
+            var S_mrq_dict = GetQualificationAssignments(qualifications);
+
             var B_erq_dict = new Dictionary<(string, string, string), int>();
             foreach (var @event in eventsToOptimize)
             {
                 var requirementsOfEvent = allRequirements.Where(requirement => requirement.EventId == @event.Id);
                 foreach (var requirement in requirementsOfEvent)
                 {
-                    var openRequiredAmountForRole = requirement.RequiredAmount - requirement.LockedMembers.Count;
+                    var openRequiredAmountForRole = Math.Max(requirement.RequiredAmount - requirement.LockedMembers.Count, 0);
+                    // Locked members already cover qualification requirements. Each locked member covers at most one.
+                    var uncountedLockedMembers = new List<string>(requirement.LockedMembers);
                     foreach (var (qualificationId, requiredAmount) in requirement.RequiredQualifications)
                     {
-                        B_erq_dict[(@event.Id, requirement.RoleId, qualificationId)] = requiredAmount;
-                        openRequiredAmountForRole -= requiredAmount;
+                        var coveringLockedMembers = uncountedLockedMembers
+                            .Where(member => S_mrq_dict.GetValueOrDefault((member, requirement.RoleId, qualificationId), false))
+                            .Take(requiredAmount)
+                            .ToList();
+                        uncountedLockedMembers.RemoveAll(coveringLockedMembers.Contains);
+
+                        // Never plan more members than the requirement still has open slots.
+                        var openRequiredAmountForQualification = Math.Min(requiredAmount - coveringLockedMembers.Count, openRequiredAmountForRole);
+                        if (openRequiredAmountForQualification > 0)
+                            B_erq_dict[(@event.Id, requirement.RoleId, qualificationId)] = openRequiredAmountForQualification;
+                        openRequiredAmountForRole -= Math.Max(openRequiredAmountForQualification, 0);
                     }
                     if (openRequiredAmountForRole > 0)
                         B_erq_dict[(@event.Id, requirement.RoleId, string.Empty)] = openRequiredAmountForRole;
@@ -60,8 +73,6 @@ namespace Optimizer
                 }
             }
 
-            var S_mrq_dict = GetQualificationAssignments(qualifications);
-                       
             var X_mer_dict_available = new Dictionary<(string memberId, string eventId, string roleId), IntVar>();
             var X_merq_dict_available = new Dictionary<(string memberId, string eventId, string roleId, string qualificationId), IntVar>();
             var X_mer_dict_additional = new Dictionary<(string memberId, string eventId, string roleId), IntVar>();
@@ -92,11 +103,14 @@ namespace Optimizer
                         }
                         model.Add(X_mer == LinearExpr.Sum(X_merq_list));
                     }
-                    if(role?.MemberIds?.Count > 0 && requirement.RequiredGroups != null)
+                    if(role?.MemberIds?.Count > 0)
                     {
-                        var allowedMembers = requirement.RequiredGroups
-                            .Select(groupId => groups.FirstOrDefault(group => group.Id == groupId))
-                            .SelectMany(group => group?.MemberIds ?? []);
+                        // No recommended groups means no restriction: every member of the role may be recommended.
+                        var allowedMembers = requirement.RequiredGroups == null || requirement.RequiredGroups.Count == 0
+                            ? role.MemberIds
+                            : requirement.RequiredGroups
+                                .Select(groupId => groups.FirstOrDefault(group => group.Id == groupId))
+                                .SelectMany(group => group?.MemberIds ?? []);
                         foreach (var member in role.MemberIds.Except(availableMembers).Except(lockedMembersOfEvent).Intersect(allowedMembers))
                         {
                             var X_mer = model.NewBoolVar($"{requirement.EventId}, {requirement.RoleId}: {member}");
@@ -121,7 +135,8 @@ namespace Optimizer
             {
                 model.Add(LinearExpr.Sum(group.Select(pair => pair.Value)) <= 1);
             }
-            foreach (var group in X_mer_dict_additional.GroupBy(pair => (pair.Key.memberId, pair.Key.eventId)))
+            // A member is planned for at most one role per event, whether selected or only recommended.
+            foreach (var group in X_mer_dict_available.Concat(X_mer_dict_additional).GroupBy(pair => (pair.Key.memberId, pair.Key.eventId)))
             {
                 model.Add(LinearExpr.Sum(group.Select(pair => pair.Value)) <= 1);
             }

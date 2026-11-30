@@ -95,7 +95,11 @@ namespace Web.Pages
             EventTask = _gameService.GetEvent(department.Id, GameId);
             Event = await EventTask;
             if (Event == null)
+            {
+                // Show "not found" instead of an endless spinner (e.g. link to a deleted event).
+                IsPageLoading = false;
                 return;
+            }
 
             var groupsTask = _groupService.GetAll(department.Id);
             var rolesTask = _roleService.GetAll(department.Id);

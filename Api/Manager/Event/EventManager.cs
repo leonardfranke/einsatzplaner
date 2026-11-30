@@ -333,7 +333,7 @@ namespace Api.Manager
                 }).ToList());
             }
 
-            var changedMembersByStatus = distinctMemberIds
+            var changes = distinctMemberIds
                 .Select(memberId => new
                 {
                     MemberId = memberId,
@@ -348,17 +348,10 @@ namespace Api.Manager
                     NewStatus = ConvertToHelperStatus(change.NewEnteringType)
                 })
                 .Where(change => change.PreviousStatus.HasValue && change.NewStatus.HasValue)
-                .GroupBy(change => new { PreviousStatus = change.PreviousStatus!.Value, NewStatus = change.NewStatus!.Value })
+                .Select(change => (change.MemberId, change.PreviousStatus!.Value, change.NewStatus!.Value))
                 .ToList();
 
-            var updateTasks = changedMembersByStatus.Select(changeGroup => UpdateChangedStatus(
-                departmentId,
-                eventId,
-                roleId,
-                changeGroup.Select(change => change.MemberId),
-                changeGroup.Key.PreviousStatus,
-                changeGroup.Key.NewStatus));
-            await Task.WhenAll(updateTasks);
+            await UpdateChangedStatus(departmentId, eventId, roleId, changes);
         }
 
         private async Task RemoveMemberEnterings(string departmentId, string eventId)
@@ -389,38 +382,57 @@ namespace Api.Manager
             };
         }
 
-        public async Task UpdateChangedStatus(string departmentId, string eventId, string roleId, IEnumerable<string> memberIds, HelperStatus previousStatus, HelperStatus newStatus)
+        // Notifications are updated via read-modify-write. Concurrent writes for the same
+        // event would overwrite each other, so they are serialized per event (striped locks).
+        private static readonly SemaphoreSlim[] _notificationLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+        private static SemaphoreSlim GetNotificationLock(string eventId)
         {
-            if (!memberIds.Any())
+            var index = (int)((uint)StringComparer.Ordinal.GetHashCode(eventId) % (uint)_notificationLocks.Length);
+            return _notificationLocks[index];
+        }
+
+        private async Task UpdateChangedStatus(string departmentId, string eventId, string roleId, List<(string MemberId, HelperStatus PreviousStatus, HelperStatus NewStatus)> changes)
+        {
+            if (!changes.Any())
                 return;
 
-            var notification = await _supabaseClient
-                .From<HelperNotification>()
-                .Filter(nameof(HelperNotification.DepartmentId), Operator.Equals, departmentId)
-                .Filter(nameof(HelperNotification.EventId), Operator.Equals, eventId)
-                .Filter(nameof(HelperNotification.RoleId), Operator.Equals, roleId)
-                .Single();
-
-            if (notification == null)
+            var notificationLock = GetNotificationLock(eventId);
+            await notificationLock.WaitAsync();
+            try
             {
-                notification = new HelperNotification
+                var notification = await _supabaseClient
+                    .From<HelperNotification>()
+                    .Filter(nameof(HelperNotification.DepartmentId), Operator.Equals, departmentId)
+                    .Filter(nameof(HelperNotification.EventId), Operator.Equals, eventId)
+                    .Filter(nameof(HelperNotification.RoleId), Operator.Equals, roleId)
+                    .Single();
+
+                if (notification == null)
                 {
-                    DepartmentId = departmentId,
-                    EventId = eventId,
-                    RoleId = roleId,
-                    PreviousStatus = new Dictionary<string, HelperStatus>(),
-                    NewStatus = new Dictionary<string, HelperStatus>()
-                };
-            }
+                    notification = new HelperNotification
+                    {
+                        DepartmentId = departmentId,
+                        EventId = eventId,
+                        RoleId = roleId,
+                        PreviousStatus = new Dictionary<string, HelperStatus>(),
+                        NewStatus = new Dictionary<string, HelperStatus>()
+                    };
+                }
 
-            foreach (var memberId in memberIds)
+                foreach (var (memberId, previousStatus, newStatus) in changes)
+                {
+                    if (!notification.PreviousStatus.ContainsKey(memberId))
+                        notification.PreviousStatus[memberId] = previousStatus;
+                    notification.NewStatus[memberId] = newStatus;
+                }
+
+                await _supabaseClient.From<HelperNotification>().Upsert(notification);
+            }
+            finally
             {
-                if (!notification.PreviousStatus.ContainsKey(memberId))
-                    notification.PreviousStatus[memberId] = previousStatus;
-                notification.NewStatus[memberId] = newStatus;
+                notificationLock.Release();
             }
-
-            await _supabaseClient.From<HelperNotification>().Upsert(notification);
         }
 
         private async Task CreateEventDeletionNotification(Event @event, List<string> members)
@@ -439,28 +451,84 @@ namespace Api.Manager
                 Date = @event.Date.UtcDateTime,
                 Members = members,
             };
-            
-            await _supabaseClient.From<DeletionNotification>().Insert(notification);
+
+            var notificationLock = GetNotificationLock(@event.Id);
+            await notificationLock.WaitAsync();
+            try
+            {
+                await _supabaseClient.From<DeletionNotification>().Insert(notification);
+            }
+            finally
+            {
+                notificationLock.Release();
+            }
         }
 
         private async Task CreateEventNotification(string departmentId, string eventId, DateTimeOffset previousDate, DateTimeOffset newDate, List<string> members)
         {
-            var notification = new EventNotification
+            var notificationLock = GetNotificationLock(eventId);
+            await notificationLock.WaitAsync();
+            try
             {
-                DepartmentId = departmentId,
-                EventId = eventId,
-                PreviousDate = previousDate,
-                NewDate = newDate,
-                Members = members
-            };
+                // An event can be moved several times before notifications are sent:
+                // keep the original previous date and merge the members into the pending notification.
+                var existingNotification = await _supabaseClient
+                    .From<EventNotification>()
+                    .Filter(nameof(EventNotification.DepartmentId), Operator.Equals, departmentId)
+                    .Filter(nameof(EventNotification.EventId), Operator.Equals, eventId)
+                    .Single();
 
-            await _supabaseClient.From<EventNotification>().Insert(notification);
+                var notification = new EventNotification
+                {
+                    DepartmentId = departmentId,
+                    EventId = eventId,
+                    PreviousDate = existingNotification?.PreviousDate ?? previousDate,
+                    NewDate = newDate,
+                    Members = (existingNotification?.Members ?? []).Union(members).ToList()
+                };
+
+                await _supabaseClient.From<EventNotification>().Upsert(notification);
+            }
+            finally
+            {
+                notificationLock.Release();
+            }
         }
 
         public async Task SendHelperNotifications()
         {
             var departments = await _departmentManager.GetAll();
             foreach(var department in departments)
+            {
+                // Hold all notification locks from reading until deleting, so that notifications
+                // written in the meantime are not deleted without having been sent.
+                await AcquireAllNotificationLocks();
+                try
+                {
+                    await SendHelperNotificationsOfDepartment(department);
+                }
+                finally
+                {
+                    ReleaseAllNotificationLocks();
+                }
+            }
+        }
+
+        private static async Task AcquireAllNotificationLocks()
+        {
+            // Always acquired in the same order, other code paths only ever hold a single lock -> no deadlock.
+            foreach (var notificationLock in _notificationLocks)
+                await notificationLock.WaitAsync();
+        }
+
+        private static void ReleaseAllNotificationLocks()
+        {
+            foreach (var notificationLock in _notificationLocks)
+                notificationLock.Release();
+        }
+
+        private async Task SendHelperNotificationsOfDepartment(DepartmentDTO department)
+        {
             {
                 var requirementNotificationsResult = await _supabaseClient
                     .From<HelperNotification>()
@@ -491,6 +559,9 @@ namespace Api.Manager
                         continue;
                     if (!relevantRoles.ContainsKey(notification.RoleId))
                             relevantRoles[notification.RoleId] = await _roleManager.GetRole(department.Id, notification.RoleId);
+                    // Role was deleted in the meantime (its requirements are deleted with it): nothing to report.
+                    if (relevantRoles[notification.RoleId] == null)
+                        continue;
 
                     foreach (var (memberId, newHelperStatus) in notification.NewStatus)
                     {
@@ -512,12 +583,15 @@ namespace Api.Manager
                     if (releventEvents[notification.EventId] == null)
                         continue;
 
+                    // Event moved back to its original date (or incomplete data): nothing to report.
+                    if (!notification.PreviousDate.HasValue || !notification.NewDate.HasValue || notification.PreviousDate == notification.NewDate)
+                        continue;
+
                     foreach (var memberId in notification.Members)
                     {
                         if (!eventNotificationDict.ContainsKey(memberId))
                             eventNotificationDict.Add(memberId, []);
-                        if (notification.PreviousDate != notification.NewDate)
-                            eventNotificationDict[memberId].Add((notification.EventId, notification.PreviousDate.Value, notification.NewDate.Value));
+                        eventNotificationDict[memberId].Add((notification.EventId, notification.PreviousDate.Value, notification.NewDate.Value));
                     }
                 }
 
@@ -543,6 +617,7 @@ namespace Api.Manager
                     }
                 }
                 requirementNotificationDict = requirementNotificationDict.Where(memberIdDict => memberIdDict.Value.Any(changes => changes.Value.Any())).ToDictionary();
+                eventNotificationDict = eventNotificationDict.Where(memberIdList => memberIdList.Value.Any()).ToDictionary();
 
                 var relevantGroupIds = releventEvents
                     .Where(pair => !string.IsNullOrEmpty(pair.Value?.GroupId))
@@ -567,6 +642,9 @@ namespace Api.Manager
                     if (member?.EmailNotificationActive != true)
                         continue;
                     var user = await _userManager.GetUserData(memberId);
+                    // Firebase user deleted or without email: skip instead of aborting the whole job.
+                    if (string.IsNullOrEmpty(user?.Email))
+                        continue;
                     if (!TimeZoneInfo.TryFindSystemTimeZoneById("Europe/Berlin", out var timeZoneOfMember))
                     {
                         timeZoneOfMember = TimeZoneInfo.FindSystemTimeZoneById("W. Europe Standard Time");
@@ -585,7 +663,7 @@ namespace Api.Manager
                             if (changes.Count == 0)
                                 continue;
 
-                            var role = relevantRoles.First(pair => pair.Value.Id == roleId).Value;
+                            var role = relevantRoles[roleId];
                             text.Append($"{role.Name}:<br /><ul>");
                             var changesText = new SortedList<DateTime, string>(Comparer<DateTime>.Create((a,b) => a == b ? 1 : a.CompareTo(b)));
                             foreach (var change in changes)
@@ -626,8 +704,8 @@ namespace Api.Manager
                             var group = string.IsNullOrEmpty(@event.GroupId) ? null : relevantGroups.FirstOrDefault(group => group.Id == @event.GroupId);
                             var eventCategory = string.IsNullOrEmpty(@event.EventCategoryId) ? null : relevantEventCategories.FirstOrDefault(eventCategory => eventCategory.Id == @event.EventCategoryId);
 
-                            var previousDateInfo = change.Item2.ToString("dd.MM.yyyy HH:mm");
-                            var newDateInfo = change.Item3.ToString("dd.MM.yyyy HH:mm");
+                            var previousDateInfo = TimeZoneInfo.ConvertTime(change.Item2, timeZoneOfMember).ToString("dd.MM.yyyy HH:mm");
+                            var newDateInfo = TimeZoneInfo.ConvertTime(change.Item3, timeZoneOfMember).ToString("dd.MM.yyyy HH:mm");
                             var groupInfo = group == null ? "<i>Sonstiges</i>" : group.Name;
                             var eventCategoryInfo = eventCategory == null ? "<i>Sonstiges</i>" : eventCategory.Name;                            
                             changesText.Add(change.Item2, $"<li><a href=\"https://einsatzplaner.net/{department.URL}/event/{@event.Id}\" target=\"_blank\">{groupInfo} - {eventCategoryInfo}:</a> {previousDateInfo} -> {newDateInfo}</li>");
@@ -661,18 +739,20 @@ namespace Api.Manager
                     emails.Add(email);
                 }
 
-                if (!emails.Any())
-                    return;
-
-                var responses = await _mailjetClient.SendTransactionalEmailsAsync(emails);
-                foreach (var response in responses.Messages)
+                // No early return here: the notifications of this department still have to be
+                // deleted and the remaining departments still have to be processed.
+                if (emails.Any())
                 {
-                    Console.Error.WriteLine(response.Status);
-                    if(response.Errors != null)
+                    var responses = await _mailjetClient.SendTransactionalEmailsAsync(emails);
+                    foreach (var response in responses.Messages)
                     {
-                        foreach (var error in response.Errors)
+                        Console.Error.WriteLine(response.Status);
+                        if(response.Errors != null)
                         {
-                            Console.Error.WriteLine($"{error.ErrorCode}: {error.ErrorMessage}");
+                            foreach (var error in response.Errors)
+                            {
+                                Console.Error.WriteLine($"{error.ErrorCode}: {error.ErrorMessage}");
+                            }
                         }
                     }
                 }
