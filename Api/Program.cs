@@ -5,6 +5,7 @@ using Api.Manager.Calendar;
 using FirebaseAdmin;
 using Google.Apis.Auth.OAuth2;
 using Google.Cloud.Firestore;
+using Microsoft.AspNetCore.HttpOverrides;
 using Mailjet.Client;
 using Supabase;
 
@@ -94,7 +95,16 @@ builder.Services.AddSingleton<ICalendarManager, CalendarManager>();
 builder.Services.AddSingleton<Migration, Migration>();
 builder.Services.AddHttpClient();
 
+// Cloud Run terminiert TLS vor dem Container; ohne X-Forwarded-Proto wäre Request.Scheme immer "http".
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 var app = builder.Build();
+app.UseForwardedHeaders();
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors();

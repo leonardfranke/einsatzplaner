@@ -85,6 +85,8 @@ namespace Api.Controllers
             var department = await _departmentManager.GetById(departmentId);
             var memberRequirements = _eventManager.GetEnteredMemberRequirements(departmentId, memberId);
             var calendar = new Calendar();
+            // Wird von Google/Apple beim Abonnieren als Kalendername übernommen.
+            calendar.AddProperty("X-WR-CALNAME", "Einsatzplaner");
             await foreach (var requirement in memberRequirements)
             {
                 var @event = await _eventManager.GetEvent(departmentId, requirement.EventId);
@@ -98,7 +100,8 @@ namespace Api.Controllers
                     Start = new CalDateTime(@event.Date.UtcDateTime),
                     End = new CalDateTime(@event.Date.UtcDateTime.AddHours(1.5)),
                     Summary = summary,
-                    Uid = @event.Id,
+                    // Pro Rolle ein eigener Termin: Bei mehreren Rollen im selben Einsatz würde Google sonst nur einen anzeigen.
+                    Uid = $"{@event.Id}-{requirement.RoleId}",
                     Status = status
                 };
                 if (!string.IsNullOrEmpty(@event.LocationId))
