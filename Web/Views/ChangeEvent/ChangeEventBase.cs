@@ -88,7 +88,8 @@ namespace Web.Views
                 foreach (var requirement in requirements)
                 {
                     var lockingTime = requirement.LockingTime;
-                    var lockingPeriod = Event.EventDate.Subtract(lockingTime).Days;
+                    // Round instead of truncating: across a DST switch 7 days are only 6d 23h.
+                    var lockingPeriod = (int)Math.Round(Event.EventDate.Subtract(lockingTime).TotalDays);
                     AddRequirementToEvent(false, requirement.RoleId, requirement.RequiredAmount, lockingPeriod, requirement.RequiredGroups, requirement.RequiredQualifications);
                     AddRequirementToEvent(true, requirement.RoleId, requirement.RequiredAmount, lockingPeriod, requirement.RequiredGroups, requirement.RequiredQualifications);
                 }
@@ -142,7 +143,13 @@ namespace Web.Views
                 };
                 var dialog = await _dialogService.ShowAsync<YesNoModal>(title: "Eintragungen entfernen", parameter);
                 var res = await dialog.Result;
-                removeMembers = (bool)res.Data;
+                // Dialog dismissed (Escape / backdrop click) without an answer: abort saving.
+                if (res == null || res.Canceled || res.Data is not bool removeMembersAnswer)
+                {
+                    IsEventSaving = false;
+                    return;
+                }
+                removeMembers = removeMembersAnswer;
             }            
 
             var eventId = await _eventService.CreateOrUpdate(new UpdateEventDTO
@@ -207,7 +214,8 @@ namespace Web.Views
                 };
                 if (requirement.RequiredAmount != oldRequirement.RequiredAmount)
                     updateRequirementDTO.RequiredAmount = requirement.RequiredAmount;
-                if (requirement.LockingPeriod != oldRequirement.LockingPeriod)
+                // The locking time is relative to the event date, so it has to move with the event.
+                if (requirement.LockingPeriod != oldRequirement.LockingPeriod || dateHasChanged)
                     updateRequirementDTO.LockingTime = beginDateTime.AddDays(-requirement.LockingPeriod);
                 if (!requirement.RequiredGroups.ToHashSet().SetEquals(oldRequirement.RequiredGroups))
                     updateRequirementDTO.RecommendedGroups = requirement.RequiredGroups;
