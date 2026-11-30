@@ -180,7 +180,7 @@ namespace Web.Views
                     EventId = eventId,
                     RoleId = requirement.RoleId,
                     RequiredAmount = requirement.RequiredAmount,
-                    RecommendedGroups = requirement.RequiredGroups,
+                    RecommendedGroups = requirement.EffectiveRequiredGroups,
                     LockingTime = beginDateTime.AddDays(-requirement.LockingPeriod)
                 });
 
@@ -217,8 +217,8 @@ namespace Web.Views
                 // The locking time is relative to the event date, so it has to move with the event.
                 if (requirement.LockingPeriod != oldRequirement.LockingPeriod || dateHasChanged)
                     updateRequirementDTO.LockingTime = beginDateTime.AddDays(-requirement.LockingPeriod);
-                if (!requirement.RequiredGroups.ToHashSet().SetEquals(oldRequirement.RequiredGroups))
-                    updateRequirementDTO.RecommendedGroups = requirement.RequiredGroups;
+                if (!requirement.EffectiveRequiredGroups.ToHashSet().SetEquals(oldRequirement.EffectiveRequiredGroups))
+                    updateRequirementDTO.RecommendedGroups = requirement.EffectiveRequiredGroups;
 
                 if(updateRequirementDTO.RequiredAmount != null || updateRequirementDTO.LockingTime != null || updateRequirementDTO.RecommendedGroups != null)
                     await _requirementService.UpdateRequirement(updateRequirementDTO);
@@ -364,6 +364,9 @@ namespace Web.Views
             public int RequiredAmount { get; set; }
             public bool RestrictGroups { get; set; }
             public List<string> RequiredGroups { get; set; } = new();
+
+            // Groups are only saved while the switch "Gruppenempfehlungen aktivieren" is on.
+            public List<string> EffectiveRequiredGroups => RestrictGroups ? RequiredGroups : new();
             public Dictionary<string, int> RequiredQualifications { get; set; } = new();
         }
     }

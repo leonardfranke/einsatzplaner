@@ -809,6 +809,54 @@ namespace OptimizerTests
         //    CollectionAssert.AreEquivalent(new List<string> { "M1", "M2" }, result[firstRequirement].LockedMembers);
         //}
 
+        private static RequirementDTO CreateSimpleRequirement(string roleId, List<string> availableMembers)
+        {
+            return new RequirementDTO
+            {
+                EventId = "E1",
+                RoleId = roleId,
+                LockingTime = DateTime.UtcNow.AddDays(1),
+                RequiredAmount = 1,
+                LockedMembers = new List<string>(),
+                PreselectedMembers = new List<string>(),
+                AvailableMembers = availableMembers,
+                RequiredQualifications = new Dictionary<string, int>(),
+                RequiredGroups = new List<string>()
+            };
+        }
+
+        [Test]
+        public void Test_FillMembers_WithoutRecommendedGroups_AllRoleMembersAllowed()
+        {
+            var events = new List<Event> { new Event { Id = "E1", Date = DateTime.UtcNow.AddDays(2) } };
+            var roles = new List<RoleDTO> { new RoleDTO { Id = "R1", MemberIds = new List<string> { "M1" } } };
+            var requirement = CreateSimpleRequirement("R1", new List<string>());
+
+            var result = Optimizer.Optimizer.OptimizeAssignments(events, [requirement], roles, new List<GroupDTO>(), new List<QualificationDTO>());
+
+            CollectionAssert.AreEquivalent(new List<string> { "M1" }, result[requirement].FillMembers);
+        }
+
+        [Test]
+        public void Test_FillMembers_NotRecommendedWhenSelectedForOtherRoleOfSameEvent()
+        {
+            var events = new List<Event> { new Event { Id = "E1", Date = DateTime.UtcNow.AddDays(2) } };
+            var roles = new List<RoleDTO>
+            {
+                new RoleDTO { Id = "R1", MemberIds = new List<string> { "M1" } },
+                new RoleDTO { Id = "R2", MemberIds = new List<string> { "M1" } }
+            };
+            var firstRequirement = CreateSimpleRequirement("R1", new List<string> { "M1" });
+            var secondRequirement = CreateSimpleRequirement("R2", new List<string>());
+            secondRequirement.RequiredGroups = new List<string> { "G1" };
+            var groups = new List<GroupDTO> { new GroupDTO { Id = "G1", MemberIds = new List<string> { "M1" } } };
+
+            var result = Optimizer.Optimizer.OptimizeAssignments(events, [firstRequirement, secondRequirement], roles, groups, new List<QualificationDTO>());
+
+            CollectionAssert.AreEquivalent(new List<string> { "M1" }, result[firstRequirement].PreselectedMembers);
+            Assert.That(result[secondRequirement].FillMembers, Is.Empty);
+        }
+
         private static RequirementDTO CreateQualificationRequirement(int requiredAmount, List<string> lockedMembers, List<string> availableMembers)
         {
             return new RequirementDTO
