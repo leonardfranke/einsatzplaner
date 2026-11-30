@@ -559,6 +559,9 @@ namespace Api.Manager
                         continue;
                     if (!relevantRoles.ContainsKey(notification.RoleId))
                             relevantRoles[notification.RoleId] = await _roleManager.GetRole(department.Id, notification.RoleId);
+                    // Role was deleted in the meantime (its requirements are deleted with it): nothing to report.
+                    if (relevantRoles[notification.RoleId] == null)
+                        continue;
 
                     foreach (var (memberId, newHelperStatus) in notification.NewStatus)
                     {
@@ -580,12 +583,15 @@ namespace Api.Manager
                     if (releventEvents[notification.EventId] == null)
                         continue;
 
+                    // Event moved back to its original date (or incomplete data): nothing to report.
+                    if (!notification.PreviousDate.HasValue || !notification.NewDate.HasValue || notification.PreviousDate == notification.NewDate)
+                        continue;
+
                     foreach (var memberId in notification.Members)
                     {
                         if (!eventNotificationDict.ContainsKey(memberId))
                             eventNotificationDict.Add(memberId, []);
-                        if (notification.PreviousDate != notification.NewDate)
-                            eventNotificationDict[memberId].Add((notification.EventId, notification.PreviousDate.Value, notification.NewDate.Value));
+                        eventNotificationDict[memberId].Add((notification.EventId, notification.PreviousDate.Value, notification.NewDate.Value));
                     }
                 }
 
@@ -611,6 +617,7 @@ namespace Api.Manager
                     }
                 }
                 requirementNotificationDict = requirementNotificationDict.Where(memberIdDict => memberIdDict.Value.Any(changes => changes.Value.Any())).ToDictionary();
+                eventNotificationDict = eventNotificationDict.Where(memberIdList => memberIdList.Value.Any()).ToDictionary();
 
                 var relevantGroupIds = releventEvents
                     .Where(pair => !string.IsNullOrEmpty(pair.Value?.GroupId))
@@ -635,6 +642,9 @@ namespace Api.Manager
                     if (member?.EmailNotificationActive != true)
                         continue;
                     var user = await _userManager.GetUserData(memberId);
+                    // Firebase user deleted or without email: skip instead of aborting the whole job.
+                    if (string.IsNullOrEmpty(user?.Email))
+                        continue;
                     if (!TimeZoneInfo.TryFindSystemTimeZoneById("Europe/Berlin", out var timeZoneOfMember))
                     {
                         timeZoneOfMember = TimeZoneInfo.FindSystemTimeZoneById("W. Europe Standard Time");
@@ -653,7 +663,7 @@ namespace Api.Manager
                             if (changes.Count == 0)
                                 continue;
 
-                            var role = relevantRoles.First(pair => pair.Value.Id == roleId).Value;
+                            var role = relevantRoles[roleId];
                             text.Append($"{role.Name}:<br /><ul>");
                             var changesText = new SortedList<DateTime, string>(Comparer<DateTime>.Create((a,b) => a == b ? 1 : a.CompareTo(b)));
                             foreach (var change in changes)
@@ -694,8 +704,8 @@ namespace Api.Manager
                             var group = string.IsNullOrEmpty(@event.GroupId) ? null : relevantGroups.FirstOrDefault(group => group.Id == @event.GroupId);
                             var eventCategory = string.IsNullOrEmpty(@event.EventCategoryId) ? null : relevantEventCategories.FirstOrDefault(eventCategory => eventCategory.Id == @event.EventCategoryId);
 
-                            var previousDateInfo = change.Item2.ToString("dd.MM.yyyy HH:mm");
-                            var newDateInfo = change.Item3.ToString("dd.MM.yyyy HH:mm");
+                            var previousDateInfo = TimeZoneInfo.ConvertTime(change.Item2, timeZoneOfMember).ToString("dd.MM.yyyy HH:mm");
+                            var newDateInfo = TimeZoneInfo.ConvertTime(change.Item3, timeZoneOfMember).ToString("dd.MM.yyyy HH:mm");
                             var groupInfo = group == null ? "<i>Sonstiges</i>" : group.Name;
                             var eventCategoryInfo = eventCategory == null ? "<i>Sonstiges</i>" : eventCategory.Name;                            
                             changesText.Add(change.Item2, $"<li><a href=\"https://einsatzplaner.net/{department.URL}/event/{@event.Id}\" target=\"_blank\">{groupInfo} - {eventCategoryInfo}:</a> {previousDateInfo} -> {newDateInfo}</li>");
