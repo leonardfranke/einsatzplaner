@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 using MudBlazor;
 using Web.Checks;
+using Web.Helper;
 using Web.Manager;
 using Web.Services;
 
@@ -32,6 +33,10 @@ namespace Web.Pages.Settings
         private ICalendarService _calendarService { get; set; }
 
         public string? CalendarUrl { get; set; }
+
+        public string? AppleCalendarUrl => string.IsNullOrEmpty(CalendarUrl) ? null : CalendarLinkHelper.ToWebcalUrl(CalendarUrl);
+
+        public string? GoogleCalendarUrl => string.IsNullOrEmpty(CalendarUrl) ? null : CalendarLinkHelper.ToGoogleCalendarUrl(CalendarUrl);
 
         public bool IsCalendarLoading { get; set; }
 
