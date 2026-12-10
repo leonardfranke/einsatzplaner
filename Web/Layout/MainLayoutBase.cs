@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Web.Manager;
 
 namespace Web.Layout
@@ -10,6 +11,19 @@ namespace Web.Layout
 
         [Inject]
         private IAuthManager _authManager { get; set; }
+
+        protected ErrorBoundary? PageErrorBoundary { get; set; }
+
+        protected override void OnParametersSet()
+        {
+            // Body changes on navigation: leave the error state so the next page can render.
+            PageErrorBoundary?.Recover();
+        }
+
+        public void ReloadPage()
+        {
+            _navigationManager.Refresh(forceReload: true);
+        }
 
         public async Task Logout()
         {

@@ -73,6 +73,9 @@ namespace Web.Pages
         [Inject]
         private IDialogService _dialogService { get; set; }
 
+        [Inject]
+        private ILogger<HomeBase> _logger { get; set; }
+
         public List<Group> Groups { get; private set; }
 
         public List<Requirement> Helpers { get; private set; }
@@ -82,6 +85,8 @@ namespace Web.Pages
         public List<Models.Member> Members { get; private set; }
 
         public bool IsPageLoading { get; set; }
+
+        public bool LoadingFailed { get; set; }
 
         public bool ShowAllRoles
         {
@@ -133,13 +138,28 @@ namespace Web.Pages
         protected override async Task OnInitializedAsync()
         {
             IsPageLoading = true;
+            try
+            {
+                await LoadPage();
+            }
+            catch (Exception ex)
+            {
+                // Without this, any exception leaves the page on an endless spinner.
+                _logger.LogError(ex, "Loading the event overview of department {DepartmentUrl} failed", DepartmentUrl);
+                LoadingFailed = true;
+                IsPageLoading = false;
+            }
+        }
+
+        private async Task LoadPage()
+        {
             if (await _departmentUrlCheck.LogIntoDepartment(DepartmentUrl) is not Models.Department department)
                 return;
             _departmentId = department.Id;
             if (!await _loginCheck.CheckLogin(DepartmentUrl, department))
                 return;
 
-            _currentUserId = (await _authManager.GetLocalUser()).Id;
+            _currentUserId = (await _authManager.GetLocalUser())?.Id;
 
             var rolesTask = _roleService.GetAll(_departmentId);
             var groupsTask = _groupService.GetAll(_departmentId);
@@ -180,6 +200,11 @@ namespace Web.Pages
             StateHasChanged();
         }
 
+        public void ReloadPage()
+        {
+            _navigationManager.Refresh(forceReload: true);
+        }
+
         public Task OpenInfoDialog()
         {
             return _dialogService.ShowAsync<InfoModal>(null);
@@ -195,9 +220,9 @@ namespace Web.Pages
             var relevantRoles = ShowAllRoles ? rolesWithEvent : rolesWithEvent.Where(roleId =>
             {
                 var role = GetRoleById(roleId);
-                return role.IsFree || role.MemberIds.Contains(_currentUserId);                
+                return role != null && (role.IsFree || role.MemberIds?.Contains(_currentUserId) == true);
             });
-            return relevantRoles.Union(rolesWithUserEntered).Select(GetRoleById);
+            return relevantRoles.Union(rolesWithUserEntered).Select(GetRoleById).Where(role => role != null);
         }
 
         protected Role GetRoleById(string roleId) => _roles.Find(role => role.Id == roleId);
