@@ -34,7 +34,7 @@ namespace Web.Views
 
         public bool IsEventInFuture => Event.EventDate.ToUniversalTime() >= DateTime.UtcNow;
 
-        public bool IsMemberPermitted => Role != null && (Role.MemberIds.Contains(Member.Id) || Role.IsFree);
+        public bool IsMemberPermitted => Role != null && (Role.IsFree || (Member != null && Role.MemberIds?.Contains(Member.Id) == true));
 
         public bool IsPlayerLocked => Helper.LockedMembers.Contains(currentUserId);
 
@@ -75,7 +75,7 @@ namespace Web.Views
 
         protected override async Task OnInitializedAsync()
         {
-            currentUserId = (await _authManager.GetLocalUser()).Id;
+            currentUserId = (await _authManager.GetLocalUser())?.Id;
         }
 
         protected Task<bool> SetIsAvailable(bool setHelping)

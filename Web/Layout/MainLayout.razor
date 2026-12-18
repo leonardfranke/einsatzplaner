@@ -20,7 +20,16 @@
         </div>
 
         <article class="content px-4">
-            @Body
+            @* Shows an error instead of freezing the page (e.g. on an endless spinner) when a page throws. *@
+            <ErrorBoundary @ref="PageErrorBoundary">
+                <ChildContent>
+                    @Body
+                </ChildContent>
+                <ErrorContent>
+                    <Web.Views.ErrorContent.ErrorMessage />
+                    <button class="btn btn-primary" @onclick="ReloadPage">Neu laden</button>
+                </ErrorContent>
+            </ErrorBoundary>
         </article>
     </main>
 </div>

@@ -12,6 +12,13 @@
     return;
 }
 
+@if(LoadingFailed)
+{
+    <Web.Views.ErrorContent.ErrorMessage />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ReloadPage">Neu laden</MudButton>
+    return;
+}
+
 <MudStack Row>
     <MudSpacer />
     <AuthorizeView Roles="IsAdmin">
