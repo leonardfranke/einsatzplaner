@@ -13,14 +13,13 @@
             <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.EventAvailable" Href="@AppleCalendarUrl">Apple Kalender</MudButton>
         </MudStack>
         <MudStack Row Spacing="2" Class="mt-3">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="IsCalendarLoading" OnClick="GenerateCalendarToken">URL neu erstellen</MudButton>
-            <MudButton Variant="Variant.Outlined" Color="Color.Error" Disabled="IsCalendarLoading" OnClick="InvalidateCalendarToken">URL invalidieren</MudButton>
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.LinkOff" Disabled="IsCalendarLoading" OnClick="InvalidateCalendarToken">URL invalidieren</MudButton>
         </MudStack>
-        <MudText Typo="Typo.caption" Class="mt-2">Wenn du die URL neu erstellst oder invalidierst, funktioniert ein bestehendes Kalender-Abo nicht mehr und muss neu hinzugefügt werden.</MudText>
+        <MudText Typo="Typo.caption" Class="mt-2">Wenn du die URL invalidierst, funktioniert ein bestehendes Kalender-Abo nicht mehr. Danach kannst du eine neue URL erstellen und sie erneut hinzufügen.</MudText>
     }
     else
     {
-        <MudAlert Severity="Severity.Info" Dense="true">Es ist aktuell kein Kalender-Token vorhanden.</MudAlert>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="IsCalendarLoading" Class="mt-3" OnClick="GenerateCalendarToken">URL generieren</MudButton>
+        <MudAlert Severity="Severity.Info" Dense="true">Es ist aktuell keine Kalender-URL vorhanden.</MudAlert>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="IsCalendarLoading" Class="mt-3" OnClick="GenerateCalendarToken">Neue URL erstellen</MudButton>
     }
 </MudPaper>
