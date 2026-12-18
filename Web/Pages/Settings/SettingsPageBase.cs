@@ -32,6 +32,9 @@ namespace Web.Pages.Settings
         [Inject]
         private ICalendarService _calendarService { get; set; }
 
+        [Inject]
+        private IDialogService _dialogService { get; set; }
+
         public string? CalendarUrl { get; set; }
 
         public string? AppleCalendarUrl => string.IsNullOrEmpty(CalendarUrl) ? null : CalendarLinkHelper.ToWebcalUrl(CalendarUrl);
@@ -71,6 +74,14 @@ namespace Web.Pages.Settings
 
         public async Task InvalidateCalendarToken()
         {
+            var confirmed = await _dialogService.ShowMessageBox(
+                "URL invalidieren?",
+                "Bestehende Kalender-Abos funktionieren danach nicht mehr. Du kannst anschließend eine neue URL erstellen und sie erneut hinzufügen.",
+                yesText: "Invalidieren",
+                cancelText: "Abbrechen");
+            if (confirmed != true)
+                return;
+
             IsCalendarLoading = true;
             await _calendarService.InvalidateCalendarToken(_departmentId, _memberId);
             CalendarUrl = null;
